@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.3 - 2026-11-29
+
+### Documentation
+
+- document RSQL and catalog pickers
+
 ## v0.2.2 - 2026-11-29
 
 ### Fixes
