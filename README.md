@@ -1,10 +1,14 @@
 # HustleOps n8n Community Node
 
-![HustleOps app icon](nodes/HustleOps/hustleops.svg)
+![HustleOps app icon](https://raw.githubusercontent.com/HustleOps/hustleops-n8n-plugin/66717ce125f108c497384f9dcf2fb1371e649184/nodes/HustleOps/hustleops.svg)
 
 Use this community node to read and update HustleOps incident response records in n8n.
 
-Install `@hustleops/n8n-nodes-hustleops` on an n8n instance that allows community nodes.
+## Installation
+
+On a self-hosted n8n instance that allows community nodes, open **Settings → Community Nodes → Install**. Enter `@hustleops/n8n-nodes-hustleops` and select **Install**. [n8n community node installation guide](https://docs.n8n.io/integrations/community-nodes/installation-and-management/gui-installation/)
+
+## Supported operations
 
 | Resource                               | Operations                                                                                                                                                                                                                                                                                                                                              |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -33,13 +37,13 @@ The method and path mapping was checked against the app's controllers and OpenAP
 | Set Tags                                                                  | `POST /<resource>/tags/replace`                                                    | An empty `values` array clears the record's tags.                                            |
 | Add Tags                                                                  | `POST /<resource>/tags/add`                                                        | Supply at least one tag value.                                                               |
 | Remove Tag                                                                | `POST /<resource>/tags/remove`                                                     | Supply the tag ID and the record's expected version.                                         |
-| Tag List and Search                                                       | `GET /tags`                                                                        | Search sends collection options as query parameters.                                         |
+| Tag List and Search                                                       | `GET /tags`                                                                        | Search sends free text and RSQL as query parameters.                                         |
 | Tag Create                                                                | `POST /tags`                                                                       | Sends `{ items }` with `clientRequestId` and `data.value`.                                   |
 | Tag Update Color and Bulk Update Color                                    | `POST /tags/update`                                                                | Update items include `changes.color` and the expected version.                               |
 | Tag Get Deletion Impact                                                   | `GET /tags/{id}/deletion-impact`                                                   | Returns the tag version, usage counts and affected records.                                  |
 | Tag Delete and Bulk Delete                                                | `POST /tags/delete`                                                                | Sends the reviewed usage counts and affected record versions.                                |
 | Credential check and tag dropdown                                         | `GET /tags/auxiliary/list`                                                         | The credential check requests one row. The dropdown follows `nextCursor`.                    |
-| Custom Field List Definitions, Search Definitions and definition dropdown | `GET /custom-fields`                                                               | Uses the administration collection.                                                          |
+| Custom Field List Definitions, Search Definitions and definition dropdown | `GET /custom-fields`                                                               | Search uses the administration collection with the same filter parameters as Tag Search.     |
 | Custom Field Create Definition                                            | `POST /custom-fields`                                                              | Create items carry `clientRequestId` and definition `data`.                                  |
 | Custom Field Update Definition and Bulk Update Definitions                | `POST /custom-fields/update`                                                       | Update items carry the definition version and `changes`.                                     |
 | Custom Field Delete Definition and Bulk Delete Definitions                | `POST /custom-fields/delete`                                                       | Delete items carry `affectedEntities`.                                                       |
@@ -52,9 +56,12 @@ The method and path mapping was checked against the app's controllers and OpenAP
 | Custom Field Get Values and Batch Get Values                              | `GET /<resource>/{id}/custom-fields`                                               | Returns `{ id, version, values }`. Batch Get Values reads each ID in order.                  |
 | Custom Field Get Available                                                | `GET /<resource>/{id}/custom-fields` and `GET /custom-fields/auxiliary/list`       | Reads record values and filters applicable definitions by `entityType`.                      |
 | Custom Field Replace Values and Update Selected Values Safely             | `POST /<resource>/custom-fields/update`                                            | Sends the record version and complete value set. Safe updates read values and version first. |
-| Picklist dropdowns                                                        | `GET /picklists/auxiliary/list`                                                    | Filters by domain and reads choices in `sortOrder`.                                          |
+| Picklist dropdowns                                                        | `GET /picklists/auxiliary/list`                                                    | Filters by domain using RSQL and reads choices in `sortOrder`.                               |
+| Assignee picker                                                           | `GET /users/auxiliary/assignable`                                                  | Returns users eligible for assignment.                                                       |
 
 ## Search and count
+
+### Alerts, incidents, observables, and knowledge
 
 Search normally emits one item per row. A search JSON Object can contain `filter`, `fields`, `page`, `limit`, `sort` and `include`. This core Search example filters for high severity.
 
@@ -79,11 +86,39 @@ Search normally emits one item per row. A search JSON Object can contain `filter
 
 **Include Pagination Metadata** returns the core search page with `data`, `page` and `limit` and requests `itemsTotal` and `filteredCount` unless you supplied your own `include`. When requested, `filteredCount` comes with `totalPages`. **Return All** fetches pages up to **Max Items** or **Max Pages**. **Count** requests a metadata-only search and returns `{ "count": number }` with the exact filtered count.
 
-Saved search parameters for page, page size and sort are translated. Rewrite nested filters that the new two-level expression cannot represent. Workflows using **Exclude IDs** need a revised filter because the collection contract removed that selector. For text search in the Tag and Custom Field collections, use `filter.query`.
+In **Individual Fields** mode, use **Match Any Tags** to limit Search or Count to records with at least one selected tag. The node combines the tag match with the other filter conditions. For **JSON Object** mode, add a condition such as `{ "field": "tags", "operator": "in", "value": ["urgent", "vip"] }` to the filter expression.
+
+Saved search parameters for page, page size and sort are translated. Rewrite nested filters that the two-level expression cannot represent. Workflows using **Exclude IDs** need a revised filter because the collection contract removed that selector.
+
+### Tags and custom field definitions
+
+**Tag → Search** and **Custom Field → Search Definitions** send `GET` requests and return one item per row from the requested page. In **Individual Fields** mode, put `query` and `expression` in the **Filter** field. In **JSON Object** mode, put them inside `filter`.
+
+The node sends `filter.query` as the `search` query parameter and serializes `filter.expression` as RSQL in the `filter` query parameter. This **Search Definitions** JSON Object sends `search=asset` and the RSQL filter `entityType==OBSERVABLE` to `GET /custom-fields`.
+
+```json
+{
+	"filter": {
+		"query": "asset",
+		"expression": {
+			"operator": "AND",
+			"groups": [
+				{
+					"operator": "AND",
+					"conditions": [{ "field": "entityType", "operator": "eq", "value": "OBSERVABLE" }]
+				}
+			]
+		}
+	},
+	"limit": 25
+}
+```
 
 ## Create and update
 
 **Individual Fields** builds one command item. Required create values appear as node parameters, optional values under **Additional Fields**, and update values under **Fields to Update**. Updates use **Expected Version** from the record you read. Observable create and update send JSON. File observables use the app's multipart upload API.
+
+Picklist-backed fields such as **Alert Type** and **Incident Status** load choices from HustleOps. The **Assignee** picker lists assignable users for alerts and incidents. You can also supply a user ID with an n8n expression.
 
 **JSON Object** accepts a flat field object for a single command. Core Create and Update also accept the native `{ "items": [...] }` envelope. Create items use `clientRequestId` and `data`. Update items use `id`, `expectedVersion` and `changes`. The node generates a correlation ID for single-item creates. A flat update JSON object can clear nullable fields, for example `{ "summary": null }`.
 
@@ -94,6 +129,8 @@ The node emits the API command response. Read the success IDs and versions from 
 ## Tags
 
 Supply the record's expected version for all three tag membership operations. HustleOps allows up to 30 tags per record and up to 30 characters per tag. Tag values accept ASCII letters, digits, spaces, and `* ! @ # $ : . - _ =`.
+
+**Set Tags** and **Add Tags** let you select existing tag names or supply an array of names with an n8n expression. For operations targeting one existing tag, **Tag Name or ID** shows the tag name and uses its ID.
 
 **With Counts** includes per-tag usage counts. **Bulk Update Color** takes items with `id`, `expectedVersion` and `changes.color`. To delete one tag, run **Get Deletion Impact**, review the result, and pass it to **Deletion Impact**. Bulk deletes require `id`, `expectedVersion`, `expectedUsageCounts` and `affectedRecords` per item. Set **Force** when you intend to unlink tags from the reviewed records.
 
