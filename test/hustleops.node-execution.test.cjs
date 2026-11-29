@@ -143,7 +143,7 @@ test('selected picklist dropdown values are sent unchanged in structured payload
 		() => ({ id: 'alert-id-1', displayId: 'ALT-1' }),
 	);
 
-	assert.equal(calls[0].body.items[0].incident, null);
+	assert.equal(Object.hasOwn(calls[0].body.items[0], 'incident'), false);
 	assert.deepEqual(calls[0].body.items[0].data, {
 		name: 'Suspicious login',
 		description: 'Okta anomaly',

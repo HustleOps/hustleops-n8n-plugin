@@ -122,9 +122,27 @@ Picklist-backed fields such as **Alert Type** and **Incident Status** load choic
 
 **JSON Object** accepts a flat field object for a single command. Core Create and Update also accept the native `{ "items": [...] }` envelope. Create items use `clientRequestId` and `data`. Update items use `id`, `expectedVersion` and `changes`. The node generates a correlation ID for single-item creates. A flat update JSON object can clear nullable fields, for example `{ "summary": null }`.
 
-Alert and Incident writes can require versioned relationship references. In Individual Fields mode, use **Command References** for those values. Each native Alert create item must include an `incident` reference or `incident: null` for an unlinked alert. To change an Alert's detection time or linked incident, supply `currentIncident` as `{ "id": "...", "expectedVersion": 0 }` or `null` if currently unlinked. Use `destinationIncident` to change the link. For applicable assignee changes, supply `assigneeMembership` with the membership ID and version. With JSON Object mode, put those references on the command item alongside `data` or `changes`.
+Alert and Incident writes can require versioned relationship references. In **Individual Fields** mode, supply those values in **Command References**. In **JSON Object** mode, put the references on the command item alongside `data` or `changes`. For Alert updates that change the detection time or incident link, supply `currentIncident` as `{ "id": "...", "expectedVersion": 0 }` or `null` if currently unlinked. Use `destinationIncident` to change the link. For applicable assignee changes, supply `assigneeMembership` with the membership ID and version.
 
 The node emits the API command response. Read the success IDs and versions from the response, then use **Get** for a full record. Check the failed items in bulk responses because a command can report both successes and failures.
+
+### Alert Create
+
+In **Individual Fields** mode, leave **Command References** empty for an unlinked alert. To link an incident, supply `{ "incident": { "id": "...", "expectedVersion": 0 } }` using the incident's current version. In **JSON Object** mode, use a flat object for an unlinked alert or an `items` envelope to supply versioned incident references. Put `incident` alongside `clientRequestId` and `data` for each linked item. Omit `incident` for unlinked items. The node also omits `incident` from the request when older saved inputs set it to `null`.
+
+### Date-time fields
+
+The node sends these timestamps with seconds and an explicit timezone in **Individual Fields** and **JSON Object** modes, including native `items` envelopes.
+
+| Resource   | Operations        | Timestamp fields         |
+| ---------- | ----------------- | ------------------------ |
+| Alert      | Create and Update | `detectedAt`             |
+| Incident   | Update            | `detectedAt`, `closedAt` |
+| Observable | Create and Update | `firstSeen`, `lastSeen`  |
+
+A timestamp with `Z` or a UTC offset such as `+03:00` keeps its original instant. The node interprets date picker values and other timezone-less timestamps in the workflow timezone and converts them to UTC. n8n supplies the instance timezone when the workflow has no override. Self-hosted instances can configure that fallback with `GENERIC_TIMEZONE`. [n8n workflow timezone settings](https://docs.n8n.io/workflows/settings/#timezone)
+
+If n8n cannot resolve the timezone or a clock change makes the local time nonexistent or ambiguous, the node reports the affected field before sending the request. Supply the intended instant with `Z` or a UTC offset. For an Incident update, JSON can clear `closedAt` with `null`.
 
 ## Tags
 
@@ -144,26 +162,30 @@ Both value update operations use `POST /<resource>/custom-fields/update`. **Repl
 
 Custom field values are strings or `null`. The node converts multi-select arrays to JSON strings. A value item contains `fieldId` and `value`.
 
+For a `DATE` custom field, use an ISO calendar date such as `2026-06-28`, or supply an explicit timezone if the value includes a time.
+
 ## Upgrading existing workflows
 
 Set **Organization ID** in each credential and supply **Expected Version** for versioned updates, tag changes and custom field replacements. Update downstream expressions that read a write response as a full record or depend on the old pagination fields. Bulk tag and definition writes require versioned command items. HustleOps removed the Comment endpoints, so saved Comment nodes report that the resource is unavailable.
 
 ## Create Examples
 
-With **Input Mode** set to **Individual Fields**, set these values through node fields. The JSON below shows the data inside the generated create command item.
+Select **Individual Fields** to enter the values in the tables. Each flat JSON example shows the `data` fields of one create item.
 
-Alert field values:
+The Alert example uses `Europe/Kyiv` as the effective n8n timezone for the date picker value.
 
-| n8n field     | Value                      |
-| ------------- | -------------------------- |
-| `Name`        | `Suspicious login`         |
-| `Description` | `Okta anomaly`             |
-| `Severity`    | `HIGH`                     |
-| `TLP`         | `AMBER`                    |
-| `Source`      | `okta`                     |
-| `Type`        | `identity`                 |
-| `Source Ref`  | `evt_12345`                |
-| `Detected At` | `2026-06-28T12:00:00.000Z` |
+| n8n field     | Value                 |
+| ------------- | --------------------- |
+| `Name`        | `Suspicious login`    |
+| `Description` | `Okta anomaly`        |
+| `Severity`    | `HIGH`                |
+| `TLP`         | `AMBER`               |
+| `Source`      | `okta`                |
+| `Type`        | `identity`            |
+| `Source Ref`  | `evt_12345`           |
+| `Detected At` | `2026-06-28T15:00:00` |
+
+The equivalent flat **JSON Object** creates an unlinked alert and specifies the UTC instant explicitly.
 
 ```json
 {
@@ -175,6 +197,29 @@ Alert field values:
 	"type": "identity",
 	"sourceRef": "evt_12345",
 	"detectedAt": "2026-06-28T12:00:00.000Z"
+}
+```
+
+To link an existing incident in **JSON Object** mode, use an `items` envelope and supply the incident ID and current version.
+
+```json
+{
+	"items": [
+		{
+			"clientRequestId": "evt_12345",
+			"data": {
+				"name": "Suspicious login",
+				"description": "Okta anomaly",
+				"severity": "HIGH",
+				"tlp": "AMBER",
+				"source": "okta",
+				"type": "identity",
+				"sourceRef": "evt_12345",
+				"detectedAt": "2026-06-28T15:00:00+03:00"
+			},
+			"incident": { "id": "11111111-1111-4111-8111-111111111111", "expectedVersion": 7 }
+		}
+	]
 }
 ```
 

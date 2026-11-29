@@ -6,6 +6,10 @@
 
 - document RSQL and catalog pickers
 
+### Known issue
+
+- Alert Create in v0.2.2 and v0.2.3 can send `incident: null` or a detection time without a timezone. HustleOps v0.5.2 rejects either value. See [Alert Create](README.md#alert-create) for the corrected payload and saved workflow behavior.
+
 ## v0.2.2 - 2026-11-29
 
 ### Fixes
