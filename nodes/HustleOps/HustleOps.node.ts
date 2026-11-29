@@ -15,6 +15,7 @@ import type {
 	INodeTypeDescription,
 } from 'n8n-workflow';
 import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
+import { normalizeCommandTimestamps } from './commandTimestamps';
 import {
 	assertPaginatedResponse,
 	collectionQueryParams,
@@ -268,7 +269,10 @@ function buildFieldProperty(
 		type: fieldType(spec),
 		default: fieldDefaultValue(spec),
 		required,
-		description: fieldDescription(definition, field, spec),
+		description:
+			spec.type === 'date-time'
+				? `${fieldDisplayName(field)}. Values without a timezone use the workflow timezone or the n8n instance default.`
+				: fieldDescription(definition, field, spec),
 	};
 
 	if (spec.type === 'enum' && spec.allowedValues) {
@@ -377,7 +381,10 @@ function buildPayloadJsonObjectProperties(): INodeProperties[] {
 			name: payloadJsonObjectParameterName(resource, operation),
 			type: 'json' as const,
 			default: '{}',
-			description: 'Complete JSON object to submit as the request body',
+			description:
+				resource === 'alert' && operation === 'create'
+					? 'Flat alert fields or a command object with items. Omit incident for unlinked alerts. Timezone-less timestamps use the workflow timezone.'
+					: 'Complete JSON object to submit as the request body',
 			displayOptions: modeDisplayOptions([resource], [operation], PAYLOAD_MODE_JSON_OBJECT),
 		})),
 	);
@@ -637,7 +644,7 @@ function buildCoreCommand(
 	itemIndex: number,
 	definition: CoreResourceDefinition,
 	operation: DtoOperation,
-): IDataObject {
+): IDataObject & { items: IDataObject[] } {
 	const isJson = payloadMode(context, itemIndex) === PAYLOAD_MODE_JSON_OBJECT;
 	const raw = isJson
 		? jsonObjectPayload(context, itemIndex, definition.resource, operation, 'Command JSON Object')
@@ -724,12 +731,10 @@ function buildCommandReferences(
 		}
 		validateTarget(reference as IDataObject);
 	}
-	return resource === 'alert' && operation === 'create'
-		? { incident: null, ...references }
-		: references;
+	return references;
 }
 
-function createCommand(data: IDataObject, references: IDataObject = {}): IDataObject {
+function createCommand(data: IDataObject, references: IDataObject = {}): { items: IDataObject[] } {
 	return { items: [{ clientRequestId: randomUUID(), data, ...references }] };
 }
 
@@ -1822,7 +1827,7 @@ export class HustleOps implements INodeType {
 				type: 'json',
 				default: '{}',
 				description:
-					'Versioned incident or assignee membership references required by the selected change',
+					'Versioned incident or assignee membership references for the selected change. Leave empty when creating an unlinked alert.',
 				displayOptions: modeDisplayOptions(
 					['alert', 'incident'],
 					['create', 'update'],
@@ -2384,7 +2389,14 @@ export class HustleOps implements INodeType {
 				}
 
 				if (coreOperation === 'create' || coreOperation === 'update') {
-					const body = buildCoreCommand(this, itemIndex, definition, coreOperation);
+					const command = buildCoreCommand(this, itemIndex, definition, coreOperation);
+					const body = normalizeCommandTimestamps(
+						this,
+						itemIndex,
+						definition,
+						coreOperation,
+						command,
+					);
 					const client = await createHustleOpsApiClient(this, itemIndex);
 					const path = coreOperation === 'create' ? definition.path : `${definition.path}/update`;
 					pushResponse(returnData, await client.request('POST', path, body), itemIndex);
