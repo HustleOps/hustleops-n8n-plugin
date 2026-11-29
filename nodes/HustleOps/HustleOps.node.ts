@@ -166,18 +166,18 @@ const CORE_OPERATION_OPTIONS: INodePropertyOptions[] = [
 	...ENTITY_TAG_OPERATION_OPTIONS,
 ];
 
-function fieldDefaultValue(spec: FieldSpec): string | boolean {
+function fieldDefaultValue(spec: FieldSpec): string | boolean | string[] {
 	if (spec.type === 'boolean') {
 		return false;
 	}
 	if (spec.type === 'tags') {
-		return '[]';
+		return [];
 	}
 	return '';
 }
 
 function fieldType(spec: FieldSpec): INodeProperties['type'] {
-	if (spec.picklistDomain) {
+	if (spec.picklistDomain || spec.name === 'assigneeId') {
 		return 'options';
 	}
 	if (spec.type === 'string' || spec.type === 'uuid' || spec.type === 'url') {
@@ -196,7 +196,7 @@ function fieldType(spec: FieldSpec): INodeProperties['type'] {
 		return 'dateTime';
 	}
 	if (spec.type === 'tags') {
-		return 'json';
+		return 'multiOptions';
 	}
 	if (spec.type === 'uuid[]') {
 		throw new NodeOperationError(
@@ -239,7 +239,10 @@ function fieldDescription(
 		constraints.push(`${spec.patternDescription}.`);
 	}
 	if (spec.type === 'tags') {
-		return `${definition.displayName} ${fieldDisplayName(field)} as a JSON array of tag names`;
+		return 'Select existing HustleOps tags, or supply an array of tag names with an expression';
+	}
+	if (field === 'assigneeId') {
+		return 'Select an assignable HustleOps user, or supply a user ID with an expression';
 	}
 	if (spec.type === 'enum' && spec.allowedValues) {
 		constraints.push(`Supported values: ${spec.allowedValues.join(', ')}.`);
@@ -279,6 +282,11 @@ function buildFieldProperty(
 			loadOptionsMethod: picklistLoadOptionsMethod(spec.picklistDomain),
 		};
 		delete property.options;
+	} else if (spec.type === 'tags') {
+		property.typeOptions = { loadOptionsMethod: 'getTagValueOptions' };
+	} else if (field === 'assigneeId') {
+		property.displayName = 'Assignee';
+		property.typeOptions = { loadOptionsMethod: 'getAssigneeOptions' };
 	}
 
 	return property;
@@ -786,17 +794,88 @@ function buildCoreSearchBody(
 	definition: CoreResourceDefinition,
 	operation: 'search' | 'count',
 ): IDataObject {
-	const input =
-		payloadMode(context, itemIndex) === PAYLOAD_MODE_JSON_OBJECT
-			? jsonObjectPayload(
-					context,
-					itemIndex,
-					definition.resource,
-					operation,
-					`${definition.displayName} ${operation} JSON Object`,
-				)
-			: buildSearchFieldsBody(context, itemIndex);
-	return buildCollectionRequest(definition, input);
+	if (payloadMode(context, itemIndex) === PAYLOAD_MODE_JSON_OBJECT) {
+		return buildCollectionRequest(
+			definition,
+			jsonObjectPayload(
+				context,
+				itemIndex,
+				definition.resource,
+				operation,
+				`${definition.displayName} ${operation} JSON Object`,
+			),
+		);
+	}
+	const request = buildCollectionRequest(definition, buildSearchFieldsBody(context, itemIndex));
+	const tags = parseJsonArray(
+		context,
+		context.getNodeParameter('payloadSearchTags', itemIndex, []),
+		'Match Any Tags',
+		itemIndex,
+	);
+	if (tags.length === 0) return request;
+	if (!tags.every((tag): tag is string => typeof tag === 'string')) {
+		throw new NodeOperationError(
+			context.getNode(),
+			'Match Any Tags requires an array of tag names.',
+			{
+				itemIndex,
+			},
+		);
+	}
+	const filter = (request.filter ?? {}) as IDataObject;
+	return {
+		...request,
+		filter: { ...filter, expression: matchSearchTags(context, itemIndex, filter.expression, tags) },
+	};
+}
+
+function matchSearchTags(
+	context: IExecuteFunctions,
+	itemIndex: number,
+	expression: unknown,
+	tags: string[],
+): IDataObject {
+	const condition = { field: 'tags', operator: 'in', value: [...new Set(tags)] };
+	const tagGroup = { operator: 'AND', conditions: [condition] };
+	if (expression === undefined) return { operator: 'AND', groups: [tagGroup] };
+	if (!expression || typeof expression !== 'object' || Array.isArray(expression)) {
+		throw new NodeOperationError(context.getNode(), 'Filter expression must be an object.', {
+			itemIndex,
+		});
+	}
+	const { operator, groups, ...rest } = expression as IDataObject;
+	if ((operator !== 'AND' && operator !== 'OR') || !Array.isArray(groups) || groups.length === 0) {
+		throw new NodeOperationError(
+			context.getNode(),
+			'Filter expression requires an AND or OR operator and at least one group.',
+			{ itemIndex },
+		);
+	}
+	if (operator === 'AND' || groups.length === 1) {
+		return { ...rest, operator: 'AND', groups: [...groups, tagGroup] };
+	}
+
+	// Apply the tag condition to each OR branch within the API's two-level expression.
+	const alternatives = groups.flatMap((entry) => {
+		const group = entry as IDataObject;
+		if (
+			!group ||
+			(group.operator !== 'AND' && group.operator !== 'OR') ||
+			!Array.isArray(group.conditions) ||
+			group.conditions.length === 0
+		) {
+			throw new NodeOperationError(
+				context.getNode(),
+				'Filter groups require an AND or OR operator and at least one condition.',
+				{ itemIndex },
+			);
+		}
+		return group.operator === 'AND'
+			? [{ ...group, conditions: [...group.conditions, condition] }]
+			: group.conditions.map((entry) => ({ operator: 'AND', conditions: [entry, condition] }));
+	});
+	return { ...rest, operator: 'OR', groups: alternatives };
 }
 
 function buildTagPayload(
@@ -1077,7 +1156,7 @@ function picklistOptionFromRow(
 async function loadOptionsFromPath(
 	context: ILoadOptionsFunctions,
 	path: string,
-	fallbackPrefix: string,
+	mapOption: (row: IDataObject) => INodePropertyOptions,
 ): Promise<INodePropertyOptions[]> {
 	const client = await createHustleOpsApiClient(context, 0);
 	const options: INodePropertyOptions[] = [];
@@ -1090,7 +1169,7 @@ async function loadOptionsFromPath(
 					context.getNode(),
 					'Tag catalog response must include a data array.',
 				);
-			options.push(...extractOptionRows(response).map((row) => optionFromRow(row, fallbackPrefix)));
+			options.push(...extractOptionRows(response).map(mapOption));
 			const next = response.nextCursor;
 			if (typeof next !== 'string' || next === '') break;
 			if (next === cursor || page === 100)
@@ -1102,7 +1181,7 @@ async function loadOptionsFromPath(
 		}
 	} else {
 		await client.requestEachPage(path, { limit: 100 }, { method: 'GET' }, (row) =>
-			options.push(optionFromRow(row, fallbackPrefix)),
+			options.push(mapOption(row)),
 		);
 	}
 	return options.filter((option) => option.value !== '');
@@ -1755,6 +1834,20 @@ export class HustleOps implements INodeType {
 			...CORE_UPDATE_FIELD_PROPERTIES,
 			...PAYLOAD_JSON_OBJECT_PROPERTIES,
 			{
+				displayName: 'Match Any Tags',
+				name: 'payloadSearchTags',
+				type: 'multiOptions',
+				default: [],
+				typeOptions: { loadOptionsMethod: 'getTagValueOptions' },
+				// eslint-disable-next-line n8n-nodes-base/node-param-description-wrong-for-dynamic-multi-options -- The filter takes tag names.
+				description: 'Limit results to records with at least one selected tag',
+				displayOptions: modeDisplayOptions(
+					CORE_RESOURCE_VALUES,
+					['search', 'count'],
+					PAYLOAD_MODE_INDIVIDUAL_FIELDS,
+				),
+			},
+			{
 				displayName: 'Filter',
 				name: 'payloadSearchFilter',
 				type: 'json',
@@ -1891,12 +1984,15 @@ export class HustleOps implements INodeType {
 				},
 			},
 			{
+				// eslint-disable-next-line n8n-nodes-base/node-param-display-name-wrong-for-dynamic-multi-options -- The API takes tag names.
 				displayName: 'Tag Values',
 				name: 'payloadEntityTagValues',
-				type: 'json',
-				default: '[]',
+				type: 'multiOptions',
+				default: [],
+				typeOptions: { loadOptionsMethod: 'getTagValueOptions' },
+				// eslint-disable-next-line n8n-nodes-base/node-param-description-wrong-for-dynamic-multi-options -- The API takes tag names.
 				description:
-					'JSON array of tag values. Set Tags accepts an empty array to clear all tags; Add Tags requires at least one value.',
+					'Select tags, or supply tag names with an expression. An empty selection clears tags in Set Tags.',
 				displayOptions: modeDisplayOptions(
 					CORE_RESOURCE_VALUES,
 					['setTags', 'addTags'],
@@ -2162,12 +2258,42 @@ export class HustleOps implements INodeType {
 		},
 		loadOptions: {
 			async getTagOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-				return loadOptionsFromPath(this, '/tags/auxiliary/list', 'Tag');
+				return loadOptionsFromPath(this, '/tags/auxiliary/list', (row) =>
+					optionFromRow(row, 'Tag'),
+				);
+			},
+			async getTagValueOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return loadOptionsFromPath(this, '/tags/auxiliary/list', (row) => ({
+					name: String(row.value ?? ''),
+					value: String(row.value ?? ''),
+				}));
+			},
+			async getAssigneeOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				const client = await createHustleOpsApiClient(this, 0);
+				const options: INodePropertyOptions[] = [];
+				await client.requestEachPage(
+					'/users/auxiliary/assignable',
+					{ fields: ['id', 'firstName', 'lastName', 'email'], limit: 100 },
+					{ method: 'GET', maxPages: 1000 },
+					(row) => {
+						if (typeof row.id !== 'string' || row.id === '') return;
+						const name = [row.firstName, row.lastName].join(' ').trim();
+						const email = typeof row.email === 'string' ? row.email : '';
+						options.push({
+							name: name || email || row.id,
+							value: row.id,
+							description: name && email ? email : undefined,
+						});
+					},
+				);
+				return options;
 			},
 			async getCustomFieldDefinitionOptions(
 				this: ILoadOptionsFunctions,
 			): Promise<INodePropertyOptions[]> {
-				return loadOptionsFromPath(this, '/custom-fields', 'Custom Field');
+				return loadOptionsFromPath(this, '/custom-fields', (row) =>
+					optionFromRow(row, 'Custom Field'),
+				);
 			},
 			async getAlertTypeOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
 				return loadPicklistOptions(this, 'alertType', 'Alert Type');

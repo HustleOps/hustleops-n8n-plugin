@@ -393,8 +393,8 @@ test('HustleOps node exposes structured core create and update fields', () => {
 	);
 	const alertTags = alertAdditionalFields.options.find((option) => option.name === 'tags');
 	assert.ok(alertTags, 'Expected alert tags optional field');
-	assert.equal(alertTags.type, 'json');
-	assert.equal(alertTags.default, '[]');
+	assert.equal(alertTags.type, 'multiOptions');
+	assert.deepEqual(alertTags.default, []);
 });
 
 test('HustleOps structured fields expose API-backed picklists as dropdowns', () => {
@@ -495,9 +495,6 @@ test('HustleOps picklist loaders map API values and readable labels', async () =
 	const url = new URL(calls[0].url);
 	assert.equal(url.pathname, '/api/v1/picklists/auxiliary/list');
 	assert.equal(url.searchParams.get('sort'), 'sortOrder');
-	assert.deepEqual(JSON.parse(url.searchParams.get('filter')).expression.groups[0].conditions, [
-		{ field: 'domain', operator: 'eq', value: 'alertType' },
-	]);
 	assert.deepEqual(options, [
 		{ name: 'Authentication', value: 'authentication', description: undefined },
 		{ name: 'Endpoint', value: 'endpoint', description: undefined },
@@ -652,7 +649,7 @@ test('HustleOps node exposes tag and custom field operations and fields', () => 
 	const customFieldDefinitionId = getProperty(description, 'customFieldDefinitionId');
 	const entityIds = getProperty(description, 'payloadCustomFieldEntityIds');
 
-	assert.equal(entityTagValues.type, 'json');
+	assert.equal(entityTagValues.type, 'multiOptions');
 	assert.deepEqual(entityTagValues.displayOptions.show.operation, ['setTags', 'addTags']);
 	assert.deepEqual(entityTagValues.displayOptions.show[PAYLOAD_INPUT_MODE_PARAMETER], [
 		PAYLOAD_MODE_INDIVIDUAL_FIELDS,

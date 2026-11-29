@@ -7,6 +7,7 @@ import type {
 	INode,
 } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
+import { collectionFilterQueryParams } from './collectionFilterRsql';
 import { HUSTLEOPS_API_KEY_HEADER } from './constants';
 
 export type HustleOpsRequestContext = Pick<IExecuteFunctions, 'getCredentials' | 'getNode'> & {
@@ -294,7 +295,7 @@ export function collectionQueryParams(body: IDataObject): HustleOpsQueryParams {
 			? body.fields.join(',')
 			: (body.fields as string | undefined),
 		include: Array.isArray(body.include) ? body.include.join(',') : undefined,
-		filter: body.filter === undefined ? undefined : JSON.stringify(body.filter),
+		...collectionFilterQueryParams(body.filter),
 	};
 }
 

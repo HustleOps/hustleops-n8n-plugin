@@ -816,6 +816,7 @@ test('collection query serialization encodes only supported query controls', () 
 		sort: '-value',
 		fields: 'id,version',
 		include: 'itemsTotal,filteredCount',
-		filter: JSON.stringify(filter),
+		search: filter.query,
+		filter: undefined,
 	});
 });
