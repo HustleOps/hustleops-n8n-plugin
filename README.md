@@ -134,9 +134,9 @@ In **Individual Fields** mode, leave **Command References** empty for an unlinke
 
 The node sends these timestamps with seconds and an explicit timezone in **Individual Fields** and **JSON Object** modes, including native `items` envelopes.
 
-| Resource   | Operations        | Timestamp fields        |
-| ---------- | ----------------- | ----------------------- |
-| Alert      | Create and Update | `detectedAt`            |
+| Resource   | Operations        | Timestamp fields         |
+| ---------- | ----------------- | ------------------------ |
+| Alert      | Create and Update | `detectedAt`             |
 | Incident   | Update            | `detectedAt`, `closedAt` |
 | Observable | Create and Update | `firstSeen`, `lastSeen`  |
 
