@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.2.4 - 2026-11-29
+
+### Fixes
+
+- normalize alert references and write timestamps (`api`)
+
+### Documentation
+
+- format the timestamp fields table
+
+### Tests
+
+- expect unlinked alert incident to be omitted (`api`)
+
 ## v0.2.3 - 2026-11-29
 
 ### Documentation
