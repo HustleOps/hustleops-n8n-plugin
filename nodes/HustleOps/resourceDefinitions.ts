@@ -1,5 +1,6 @@
 import type { IDataObject, INode } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
+import { isCollectionFilterOperator } from './collectionFilterRsql';
 import { compactObject, isUuid } from './GenericFunctions';
 
 export type CoreResource = 'alert' | 'incident' | 'observable' | 'knowledge';
@@ -44,20 +45,6 @@ export type SearchRequestDefinition = {
 };
 
 const SEARCH_PAGINATION_FIELDS = new Set(['page', 'pageSize', 'sortBy', 'sortOrder']);
-const SEARCH_OPERATORS = new Set([
-	'eq',
-	'neq',
-	'contains',
-	'startsWith',
-	'in',
-	'notIn',
-	'gt',
-	'gte',
-	'lt',
-	'lte',
-	'isNull',
-	'isNotNull',
-]);
 const SEARCH_GROUP_OPERATORS = new Set(['AND', 'OR']);
 const MAX_SEARCH_GROUPS = 20;
 const MAX_SEARCH_CONDITIONS = 50;
@@ -669,7 +656,7 @@ function validateSearchFilter(
 				`Unsupported ${definition.displayName} search field: ${conditionObject.field}`,
 			);
 		}
-		if (!SEARCH_OPERATORS.has(conditionObject.operator as string)) {
+		if (!isCollectionFilterOperator(conditionObject.operator)) {
 			throw new Error(
 				`Unsupported ${definition.displayName} search operator: ${conditionObject.operator}`,
 			);
