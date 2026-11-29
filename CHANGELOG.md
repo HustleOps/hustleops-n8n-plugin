@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.2.2 - 2026-11-29
+
+### Fixes
+
+- support HustleOps RSQL and catalog pickers (`api`)
+
 ## v0.2.1 - 2026-11-25
 
 ### Fixes
